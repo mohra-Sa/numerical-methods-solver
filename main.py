@@ -48,10 +48,15 @@ def make_function(expression_text):
         if expression.free_symbols - {x_symbol}:
             raise ValueError("Only the variable x is allowed.")
 
-        return sp.lambdify(x_symbol, expression, modules=["math"])
+        function = sp.lambdify(x_symbol, expression, modules=["math"])
+
+        function.expr = expression
+        function.symbol = x_symbol
+        return function
 
     except Exception as error:
         raise ValueError(f"Invalid expression: {error}") from error
+
 
 
 # ---------------------------------------------------------------
@@ -88,6 +93,86 @@ def make_result(root=None, iterations=0, error=None,
         "history": history or [],
         "message": message,
     }
+
+
+def is_continuous_on(function, a, b):
+    """Decide whether f is continuous on the closed interval [a, b].
+
+    Uses the SymPy expression kept in function.expr.
+    Returns (result, reason) where result is:
+        True  -> continuity proven
+        False -> a discontinuity / undefined point exists in [a, b]
+        None  -> SymPy cannot decide ("Cannot Verify")
+    """
+    expression = getattr(function, "expr", None)
+    if expression is None:
+        return None, "The symbolic form of f is not available."
+    try:
+        # Exact rationals (1.5 -> 3/2) let SymPy decide reliably.
+        exact = sp.nsimplify(expression, rational=True)
+        interval = sp.Interval(sp.nsimplify(a, rational=True),
+                               sp.nsimplify(b, rational=True))
+        domain = sp.calculus.util.continuous_domain(
+            exact, x_symbol, interval)
+        missing = sp.Complement(interval, domain)  # points of [a,b] outside the domain
+        inside = True if missing.is_empty is True else (
+            False if missing.is_empty is False else None)
+    except Exception as error:
+        return None, f"SymPy could not decide continuity ({error})."
+    if inside is True:
+        return True, f"f is continuous on [{a}, {b}]."
+    if inside is False:
+        return False, (f"f is not continuous on [{a}, {b}] (it has a "
+                       "discontinuity or is undefined inside the interval).")
+    return None, "SymPy could not decide continuity on [a, b]."
+
+
+def format_value(value, tolerance):
+    """Round value to the d decimal places implied by tolerance = 10**(-d)."""
+    if value is None:
+        return None
+    d = max(1, round(-math.log10(tolerance)))
+    return round(value, d)
+
+
+def check_bracket(function, a, b):
+    """Common checks for the interval methods (Bisection, False Position).
+
+    Checks: a < b and finite; f(a), f(b) defined and finite; continuity on
+    [a, b]; an endpoint root, or a sign change f(a)*f(b) < 0.
+    Returns (applicable, status, message).
+    """
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return False, "Not Applicable", "a and b must be finite numbers."
+    if a >= b:
+        return False, "Not Applicable", (
+            f"Invalid interval: a must be less than b (a={a}, b={b}).")
+
+    fa = safe_evaluate(function, a)
+    fb = safe_evaluate(function, b)
+    if fa is None or fb is None:
+        bad = "f(a)" if fa is None else "f(b)"
+        return False, "Not Applicable", (
+            f"{bad} is undefined or not finite.")
+
+    continuous, reason = is_continuous_on(function, a, b)
+    if continuous is None:
+        return False, "Cannot Verify", reason + " The method is not executed."
+    if continuous is False:
+        return False, "Not Applicable", reason
+
+    if fa == 0 or fb == 0:
+        which = "a" if fa == 0 else "b"
+        return True, "Applicable", (
+            f"{reason} Endpoint {which} is already a root.")
+    if fa * fb < 0:
+        return True, "Applicable", (
+            f"{reason} f(a)={fa:.6g} and f(b)={fb:.6g} have opposite signs, "
+            "so a root exists (Intermediate Value Theorem).")
+    return False, "Not Applicable", (
+        f"f(a)={fa:.6g} and f(b)={fb:.6g} have the same sign, so a root is "
+        "not guaranteed in [a, b].")
+
 
 
 # ---------------------------------------------------------------
