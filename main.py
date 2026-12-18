@@ -232,8 +232,26 @@ def check_false_position(function, a, b):
 
     Return (bool, status, explanation).
     """
-    # TODO: Write the False Position applicability check here.
-    raise NotImplementedError("Student task: implement check_false_position().")
+    applicable, status, reason = check_bracket(function, a, b)
+    if not applicable:
+        return False, status, (
+            f"False Position is not applicable on [{a}, {b}]. {reason}")
+
+    fa = safe_evaluate(function, a)
+    fb = safe_evaluate(function, b)
+    if fa == 0 or fb == 0:
+        return True, "Applicable", (
+            f"False Position is applicable on [{a}, {b}]. {reason}")
+
+    denominator = fb - fa
+    if denominator == 0 or not math.isfinite(denominator):
+        return False, "Not Applicable", (
+            "False Position needs a finite, nonzero denominator "
+            "f(b) - f(a) to calculate a new approximation.")
+
+    return True, "Applicable", (
+        f"False Position is applicable on [{a}, {b}]. {reason} "
+        "The denominator f(b) - f(a) is finite and nonzero.")
 
 
 def check_fixed_point(g_function, x0):
@@ -456,12 +474,82 @@ def bisection_method(function, a, b, tolerance, max_iterations):
 
 def false_position_method(function, a, b, tolerance, max_iterations):
     """
-    TODO - STUDENT TASK: Implement the False Position Method.
-
-
+    Estimate a root by interpolating between the interval endpoints.
+    Each iteration keeps the sub-interval where the function changes sign.
     """
-    # TODO: Write the False Position algorithm here.
-    raise NotImplementedError("Student task: implement False Position Method.")
+    fa = safe_evaluate(function, a)
+    fb = safe_evaluate(function, b)
+    if fa is None or fb is None:
+        return make_result(status="Failed",
+                           message="f(a) or f(b) is undefined.")
+
+    if fa == 0 or fb == 0:
+        root = a if fa == 0 else b
+        return make_result(
+            root=format_value(root, tolerance), iterations=0, error=0.0,
+            status="Converged",
+            history=[{"iteration": 0,
+                      "approximation": format_value(root, tolerance),
+                      "error": 0.0}],
+            message="An endpoint is an exact root.")
+
+    if fa * fb > 0:
+        return make_result(status="Failed",
+                           message="f(a) and f(b) have the same sign.")
+
+    history = []
+    c_old = None
+    c = None
+    error = None
+    for iteration in range(1, max_iterations + 1):
+        denominator = fb - fa
+        if denominator == 0 or not math.isfinite(denominator):
+            return make_result(
+                root=format_value(c_old, tolerance),
+                iterations=iteration - 1, error=error, status="Failed",
+                history=history,
+                message="The denominator f(b) - f(a) is zero or not finite.")
+
+        c = b - fb * (b - a) / denominator
+        if not math.isfinite(c):
+            return make_result(
+                root=format_value(c_old, tolerance),
+                iterations=iteration - 1, error=error, status="Failed",
+                history=history,
+                message="The False Position approximation is not finite.")
+
+        fc = safe_evaluate(function, c)
+        if fc is None:
+            return make_result(
+                root=format_value(c_old, tolerance),
+                iterations=iteration - 1, error=error, status="Failed",
+                history=history,
+                message=f"f(c) is undefined at c = {c} "
+                        f"(iteration {iteration}).")
+
+        error = abs(c - c_old) if c_old is not None else None
+        if fc == 0:
+            error = 0.0
+        history.append({"iteration": iteration,
+                        "approximation": format_value(c, tolerance),
+                        "error": error})
+
+        if fc == 0 or (error is not None and error < tolerance):
+            return make_result(
+                root=format_value(c, tolerance), iterations=iteration,
+                error=error, status="Converged", history=history,
+                message="False Position converged.")
+
+        if fa * fc < 0:
+            b, fb = c, fc
+        else:
+            a, fa = c, fc
+        c_old = c
+
+    return make_result(
+        root=format_value(c, tolerance), iterations=max_iterations,
+        error=error, status="Max Iterations Reached", history=history,
+        message=f"Stopped after {max_iterations} iterations.")
 
 
 def fixed_point_method(g_function, x0, tolerance, max_iterations):
