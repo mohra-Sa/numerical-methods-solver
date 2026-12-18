@@ -208,8 +208,19 @@ def check_bisection(function, a, b):
     If continuity cannot be established, return "Cannot Verify".
     Return (bool, status, explanation).
     """
-    # TODO: Write the Bisection applicability check here.
-    raise NotImplementedError("Student task: implement check_bisection().")
+    
+    applicable, status, reason = check_bracket(function, a, b)
+
+    if applicable:
+        return True, "Applicable", (
+            f"Bisection is applicable on [{a}, {b}]. {reason} "
+            "Halving the interval keeps the root bracketed, so the method "
+            "is guaranteed to converge.")
+    if status == "Cannot Verify":
+        return False, "Cannot Verify", (
+            f"Bisection cannot be verified on [{a}, {b}]. {reason}")
+    return False, "Not Applicable", (
+        f"Bisection is not applicable on [{a}, {b}]. {reason}")
 
 
 def check_false_position(function, a, b):
@@ -235,9 +246,119 @@ def check_fixed_point(g_function, x0):
     If the conditions cannot be verified, return "Cannot Verify".
 
     Return (bool, status, explanation).
+
+
+  
     """
-    # TODO: Write the Fixed Point applicability check here.
-    raise NotImplementedError("Student task: implement check_fixed_point().")
+    if g_function is None:
+        return False, "Not Applicable", (
+            "Fixed Point needs g(x). Please enter g(x) such that x = g(x).")
+    if x0 is None or not math.isfinite(x0):
+        return False, "Not Applicable", "x0 must be a finite number."
+
+    gx0 = safe_evaluate(g_function, x0)
+    if gx0 is None:
+        return False, "Not Applicable", (
+            f"g(x0) is undefined or not finite at x0 = {x0}.")
+
+    expression = getattr(g_function, "expr", None)
+    if expression is None:
+        return False, "Cannot Verify", (
+            "The symbolic form of g is not available, so |g'(x)| < 1 "
+            "cannot be checked. The method is not executed.")
+
+    try:
+        derivative = sp.diff(expression, x_symbol)
+        slope_at_x0 = abs(float(derivative.subs(x_symbol, x0)))
+    except Exception:
+        slope_at_x0 = None
+
+    # If |g'(x0)| > 1, no interval around x0 can satisfy |g'| < 1.
+    if slope_at_x0 is not None and math.isfinite(slope_at_x0) \
+            and slope_at_x0 > 1:
+        return False, "Not Applicable", (
+            f"|g'(x0)| = {slope_at_x0:.6g} > 1, so the convergence "
+            "condition |g'(x)| < 1 fails at x0. The iteration is expected "
+            "to move away from a fixed point near x0.")
+
+    for left, right in _candidate_intervals(g_function, x0):
+        continuous, _ = is_continuous_on(g_function, left, right)
+        if continuous is not True:
+            continue
+        L = _max_abs_on(derivative, left, right)
+        if L is None or L >= 1:
+            continue
+        g_low, g_high = _range_on(expression, left, right)
+        if g_low is None or g_low < left or g_high > right:
+            continue
+        return True, "Applicable", (
+            f"Fixed Point is applicable. On I = [{left:g}, {right:g}], "
+            f"which contains x0 = {x0}: g is continuous, g maps I into "
+            f"itself (g(I) = [{g_low:.6g}, {g_high:.6g}]), and "
+            f"max |g'(x)| = {L:.6g} < 1. By the fixed point theorem g has "
+            "exactly one fixed point in I and the iteration converges to "
+            "it from x0.")
+
+    return False, "Cannot Verify", (
+        "Could not find an interval around x0 on which g is continuous, "
+        "maps the interval into itself, and has |g'(x)| < 1. Convergence "
+        "is not guaranteed, so the method is not executed.")
+
+
+def _candidate_intervals(g_function, x0):
+    """Candidate intervals I containing x0 to test in check_fixed_point.
+
+    1. The smallest interval holding x0 and its first iterates, padded
+       (this follows the iteration, so it also works when the fixed point
+       is not centred on x0).
+    2. Intervals centred on x0 with a few fixed radii.
+    Endpoints are rounded outward to 4 decimals to keep SymPy fast.
+    """
+    points = [x0]
+    x = x0
+    for _ in range(30):
+        x = safe_evaluate(g_function, x)
+        if x is None or abs(x) > 1e6:
+            break
+        points.append(x)
+
+    low, high = min(points), max(points)
+    width = high - low
+    candidates = []
+    for pad in (0.05, 0.25, 0.5):
+        extra = max(pad * width, pad * 0.1)
+        candidates.append((low - extra, high + extra))
+    for r in (0.1, 0.25, 0.5, 1.0):
+        candidates.append((x0 - r, x0 + r))
+
+    result = []
+    for left, right in candidates:
+        interval = (math.floor(left * 1e4) / 1e4, math.ceil(right * 1e4) / 1e4)
+        if interval not in result:
+            result.append(interval)
+    return result
+
+
+def _range_on(expression, a, b):
+    """Return (min, max) of expression on [a, b] using SymPy, or (None, None)."""
+    try:
+        interval = sp.Interval(sp.nsimplify(a, rational=True),
+                               sp.nsimplify(b, rational=True))
+        low = float(sp.calculus.util.minimum(expression, x_symbol, interval))
+        high = float(sp.calculus.util.maximum(expression, x_symbol, interval))
+        if math.isfinite(low) and math.isfinite(high):
+            return low, high
+    except Exception:
+        pass
+    return None, None
+
+
+def _max_abs_on(expression, a, b):
+    """Return max |expression| on [a, b] using SymPy, or None if unknown."""
+    low, high = _range_on(expression, a, b)
+    if low is None:
+        return None
+    return max(abs(low), abs(high))
 
 
 # ---------------------------------------------------------------
@@ -271,9 +392,66 @@ def bisection_method(function, a, b, tolerance, max_iterations):
         7. Stop when the error is within tolerance or f(c) == 0.
 
     Return the standard result dictionary using make_result().
+
+    Error used: after computing c from the bracket [a, b], the root lies
+    in [a, b], so |root - c| <= (b - a) / 2. This bound is the error.
     """
-    # Students implement the algorithm here.
-    raise NotImplementedError("Student task: implement Bisection Method.")
+    fa = safe_evaluate(function, a)
+    fb = safe_evaluate(function, b)
+    if fa is None or fb is None:
+        return make_result(status="Failed",
+                           message="f(a) or f(b) is undefined.")
+
+    # Steps 1-2: an endpoint is already a root.
+    if fa == 0 or fb == 0:
+        root = a if fa == 0 else b
+        return make_result(
+            root=format_value(root, tolerance), iterations=0, error=0.0,
+            status="Converged",
+            history=[{"iteration": 0,
+                      "approximation": format_value(root, tolerance),
+                      "error": 0.0}],
+            message="An endpoint is an exact root.")
+
+    if fa * fb > 0:
+        return make_result(status="Failed",
+                           message="f(a) and f(b) have the same sign.")
+
+    history = []
+    c = error = None
+    for iteration in range(1, max_iterations + 1):
+        # Steps 3-4: midpoint and f(c).
+        c = (a + b) / 2
+        fc = safe_evaluate(function, c)
+        if fc is None:
+            return make_result(
+                root=None, iterations=iteration - 1, error=error,
+                status="Failed", history=history,
+                message=f"f(c) is undefined at c = {c} (iteration {iteration}).")
+
+        # Step 6: error bound for this midpoint, then save the step.
+        error = (b - a) / 2
+        history.append({"iteration": iteration,
+                        "approximation": format_value(c, tolerance),
+                        "error": error})
+
+        # Step 7: stop on an exact root or when the error is small enough.
+        if fc == 0 or error < tolerance:
+            return make_result(
+                root=format_value(c, tolerance), iterations=iteration,
+                error=error, status="Converged", history=history,
+                message="Bisection converged.")
+
+        # Step 5: keep the half that still contains the sign change.
+        if fa * fc < 0:
+            b, fb = c, fc
+        else:
+            a, fa = c, fc
+
+    return make_result(
+        root=format_value(c, tolerance), iterations=max_iterations,
+        error=error, status="Max Iterations Reached", history=history,
+        message=f"Stopped after {max_iterations} iterations.")
 
 
 def false_position_method(function, a, b, tolerance, max_iterations):
@@ -288,11 +466,42 @@ def false_position_method(function, a, b, tolerance, max_iterations):
 
 def fixed_point_method(g_function, x0, tolerance, max_iterations):
     """
-    TODO - STUDENT TASK: Implement Fixed Point Iteration.
+    Fixed Point Iteration: x_(n+1) = g(x_n).
 
+    error = |x_(n+1) - x_n|. Stops with "Converged" when error < tolerance,
+    "Diverged" when g becomes undefined or the values blow up, or
+    "Max Iterations Reached".
     """
-    # TODO: Write the Fixed Point algorithm here.
-    raise NotImplementedError("Student task: implement Fixed Point Iteration.")
+    limit = 1e12  # Values beyond this are treated as growing without bound.
+    history = []
+    x_old = x0
+    error = None
+
+    for iteration in range(1, max_iterations + 1):
+        x_new = safe_evaluate(g_function, x_old)
+        if x_new is None or abs(x_new) > limit:
+            return make_result(
+                root=None, iterations=iteration - 1, error=error,
+                status="Diverged", history=history,
+                message=(f"g(x) became undefined or too large at iteration "
+                         f"{iteration} (x = {x_old})."))
+
+        error = abs(x_new - x_old)
+        history.append({"iteration": iteration,
+                        "approximation": format_value(x_new, tolerance),
+                        "error": error})
+
+        if error < tolerance:
+            return make_result(
+                root=format_value(x_new, tolerance), iterations=iteration,
+                error=error, status="Converged", history=history,
+                message="Fixed Point Iteration converged.")
+        x_old = x_new
+
+    return make_result(
+        root=format_value(x_old, tolerance), iterations=max_iterations,
+        error=error, status="Max Iterations Reached", history=history,
+        message=f"Stopped after {max_iterations} iterations.")
 
 
 # ---------------------------------------------------------------
