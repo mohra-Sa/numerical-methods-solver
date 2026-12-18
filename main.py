@@ -664,15 +664,81 @@ def solve_selected_method(method_name, data):
 
 
 def compare_all_methods(data):
-    # TODO: Implement the automatic validation, execution,
-    # comparison, and recommendation process.
-    #
-    # Expected return:
-    #     results: list of result dictionaries
-    #     explanation: text shown in the GUI
-    #
-    raise NotImplementedError("Student task: implement Compare All Methods.")
+    f, g = data.get("f"), data.get("g")
+    a, b, x0 = data.get("a"), data.get("b"), data.get("x0")
+    tolerance = data["tolerance"]
+    max_iterations = data["max_iterations"]
+    d = data.get("d", max(1, round(-math.log10(tolerance))))
 
+    # Step 1: check ALL three methods before running any of them.
+    def interval_check(checker, name):
+        if f is None:
+            return False, "Not Applicable", (
+                f"{name} needs f(x), but f(x) was not entered.")
+        if a is None or b is None:
+            return False, "Not Applicable", (
+                f"{name} needs the interval [a, b], but a or b was not "
+                "entered.")
+        return checker(f, a, b)
+
+    plan = [
+        ("Bisection",
+         interval_check(check_bisection, "Bisection"),
+         lambda: bisection_method(f, a, b, tolerance, max_iterations)),
+        ("False Position",
+         interval_check(check_false_position, "False Position"),
+         lambda: false_position_method(f, a, b, tolerance, max_iterations)),
+        ("Fixed Point",
+         check_fixed_point(g, x0),
+         lambda: fixed_point_method(g, x0, tolerance, max_iterations)),
+    ]
+
+    results = []
+    lines = []
+
+    for name, (applicable, check_status, check_message), runner in plan:
+        # Steps 2-3: exclude methods that are not applicable / cannot be verified.
+        if not applicable:
+            result = make_result(status="Not Run", message=check_message)
+            result.update(method=name, applicability=check_status)
+            results.append(result)
+            lines.append(f"- {name}: NOT RUN ({check_status}). {check_message}")
+            continue
+
+        # Step 4: run only the applicable methods.
+        result = runner()
+        result["method"] = name
+        result["applicability"] = check_status
+        results.append(result)
+
+        if result["status"] == "Converged":
+            lines.append(
+                f"- {name}: RUN (Applicable). Converged to "
+                f"{result['root']} in {result['iterations']} iterations "
+                f"(error {result['error']}).")
+        else:
+            lines.append(
+                f"- {name}: RUN (Applicable) but did not succeed - "
+                f"{result['status']}. {result['message']}")
+
+    # Steps 5-6: compare converged methods (same tolerance), recommend best.
+    converged = [r for r in results if r["status"] == "Converged"]
+    header = f"Tolerance used for all methods: 10^-{d} = {tolerance:g}\n"
+
+    if not converged:
+        summary = ("No suitable solution was obtained: no method both "
+                   "satisfied its conditions and converged.")
+        return results, header + "\n".join(lines) + "\n\n" + summary
+
+    best = min(converged, key=lambda r: (
+        r["iterations"], r["error"] if r["error"] is not None else 0.0))
+    best["recommended"] = True
+
+    summary = (f"RECOMMENDED: {best['method']} - fewest iterations "
+               f"({best['iterations']}), root = {best['root']}.")
+    summary += ("\nIterations: " + ", ".join(
+        f"{r['method']} = {r['iterations']}" for r in converged) + ".")
+    return results, header + "\n".join(lines) + "\n\n" + summary
 
 # ---------------------------------------------------------------
 # SECTION 7: GUI APPLICATION
